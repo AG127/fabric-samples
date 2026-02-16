@@ -1,0 +1,21 @@
+server:
+  port: 8080
+
+fabric:
+  mspId: Org1MSP
+  channelName: mychannel
+  chaincodeName: watchauth
+  cryptoPath: ../test-network/organizations/peerOrganizations/org1.example.com
+  peerEndpoint: localhost:7051
+  overrideAuthority: peer0.org1.example.com
+
+security:
+  jwt:
+    # CHANGE THIS IN REAL DEPLOYMENTS
+    secret: "super-secret-demo-key-please-change-and-keep-64-bytes-long----------"
+
+logging:
+  level:
+    root: INFO
+    org.hyperledger.fabric: INFO
+

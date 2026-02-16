@@ -148,7 +148,8 @@ public final class WatchContract implements ContractInterface {
         ChaincodeStub stub = ctx.getStub();
         List<Watch> result = new ArrayList<>();
 
-        try (QueryResultsIterator<KeyValue> iter = stub.getStateByRange("", "")) {
+        QueryResultsIterator<KeyValue> iter = stub.getStateByRange("", "");
+        try {
             for (KeyValue kv : iter) {
                 String json = kv.getStringValue();
                 if (json == null || json.isEmpty()) {
@@ -156,6 +157,12 @@ public final class WatchContract implements ContractInterface {
                 }
                 Watch watch = genson.deserialize(json, Watch.class);
                 result.add(watch);
+            }
+        } finally {
+            try {
+                iter.close();
+            } catch (Exception e) {
+                // Swallow close exception to avoid impacting chaincode execution
             }
         }
 

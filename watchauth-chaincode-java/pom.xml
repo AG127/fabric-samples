@@ -14,7 +14,26 @@
         <maven.compiler.release>17</maven.compiler.release>
     </properties>
 
+    <!-- Extra repositories to resolve legacy Everit JSON Schema coordinates
+         required transitively by fabric-chaincode-shim. -->
+    <repositories>
+        <repository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </repository>
+        <repository>
+            <id>central</id>
+            <url>https://repo.maven.apache.org/maven2</url>
+        </repository>
+    </repositories>
+
     <dependencies>
+        <!-- Provide JSON Schema implementation used transitively by fabric-chaincode-shim -->
+        <dependency>
+            <groupId>com.github.everit-org.json-schema</groupId>
+            <artifactId>org.everit.json.schema</artifactId>
+            <version>1.12.1</version>
+        </dependency>
         <dependency>
             <groupId>org.hyperledger.fabric-chaincode-java</groupId>
             <artifactId>fabric-chaincode-shim</artifactId>
