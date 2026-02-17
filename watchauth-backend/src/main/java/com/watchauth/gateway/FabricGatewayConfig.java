@@ -20,6 +20,7 @@ import io.grpc.TlsChannelCredentials;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.InvalidKeyException;
 import java.security.cert.CertificateException;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +38,7 @@ public class FabricGatewayConfig {
     private String chaincodeName;
 
     @Value("${fabric.cryptoPath:../test-network/organizations/peerOrganizations/org1.example.com}")
-    private Path cryptoPath;
+    private String cryptoPathStr;
 
     @Value("${fabric.peerEndpoint:localhost:7051}")
     private String peerEndpoint;
@@ -45,8 +46,13 @@ public class FabricGatewayConfig {
     @Value("${fabric.overrideAuthority:peer0.org1.example.com}")
     private String overrideAuthority;
 
+    private Path getCryptoPath() {
+        return Paths.get(cryptoPathStr).toAbsolutePath().normalize();
+    }
+
     @Bean(destroyMethod = "shutdownNow")
     public ManagedChannel grpcChannel() throws IOException {
+        Path cryptoPath = getCryptoPath();
         Path tlsCertPath = cryptoPath.resolve(Path.of("peers/peer0.org1.example.com/tls/ca.crt"));
         var credentials = TlsChannelCredentials.newBuilder()
                 .trustManager(tlsCertPath.toFile())
@@ -81,6 +87,7 @@ public class FabricGatewayConfig {
     }
 
     private Identity newIdentity() throws IOException, CertificateException {
+        Path cryptoPath = getCryptoPath();
         Path certDirPath = cryptoPath.resolve(Path.of("users/User1@org1.example.com/msp/signcerts"));
         try (var certReader = Files.list(certDirPath).findFirst()
                 .map(path -> {
@@ -96,6 +103,7 @@ public class FabricGatewayConfig {
     }
 
     private Signer newSigner() throws IOException, InvalidKeyException {
+        Path cryptoPath = getCryptoPath();
         Path keyDirPath = cryptoPath.resolve(Path.of("users/User1@org1.example.com/msp/keystore"));
         try (var keyReader = Files.list(keyDirPath).findFirst()
                 .map(path -> {
