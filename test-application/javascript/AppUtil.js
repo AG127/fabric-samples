@@ -25,6 +25,7 @@ exports.buildCCPOrg1 = () => {
 	return ccp;
 };
 
+
 exports.buildCCPOrg2 = () => {
 	// load the common connection configuration file
 	const ccpPath = path.resolve(__dirname, '..', '..', 'test-network',
