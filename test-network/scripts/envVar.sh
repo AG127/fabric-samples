@@ -17,16 +17,44 @@
 TEST_NETWORK_HOME=${TEST_NETWORK_HOME:-${PWD}}
 . ${TEST_NETWORK_HOME}/scripts/utils.sh
 
+# Windows Git Bash: Fabric CLI tools are Windows executables (peer.exe, etc.) and they expect
+# Windows-native paths (C:/...). Keep the original POSIX paths for bash logic, but derive Windows
+# equivalents for any paths passed to the CLI.
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    TEST_NETWORK_HOME_WIN="$(cd "${TEST_NETWORK_HOME}" && pwd -W 2>/dev/null || true)"
+    TEST_NETWORK_HOME_WIN="${TEST_NETWORK_HOME_WIN//\\//}"
+    ;;
+  *)
+    TEST_NETWORK_HOME_WIN=""
+    ;;
+esac
+
 export CORE_PEER_TLS_ENABLED=true
 export ORDERER_CA=${TEST_NETWORK_HOME}/organizations/ordererOrganizations/example.com/tlsca/tlsca.example.com-cert.pem
 export PEER0_ORG1_CA=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org1.example.com/tlsca/tlsca.org1.example.com-cert.pem
 export PEER0_ORG2_CA=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org2.example.com/tlsca/tlsca.org2.example.com-cert.pem
 export PEER0_ORG3_CA=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org3.example.com/tlsca/tlsca.org3.example.com-cert.pem
 
+# Windows-native versions for CLI usage (empty on non-Windows).
+export ORDERER_CA_WIN=${TEST_NETWORK_HOME_WIN:+${TEST_NETWORK_HOME_WIN}/organizations/ordererOrganizations/example.com/tlsca/tlsca.example.com-cert.pem}
+export PEER0_ORG1_CA_WIN=${TEST_NETWORK_HOME_WIN:+${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org1.example.com/tlsca/tlsca.org1.example.com-cert.pem}
+export PEER0_ORG2_CA_WIN=${TEST_NETWORK_HOME_WIN:+${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org2.example.com/tlsca/tlsca.org2.example.com-cert.pem}
+export PEER0_ORG3_CA_WIN=${TEST_NETWORK_HOME_WIN:+${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org3.example.com/tlsca/tlsca.org3.example.com-cert.pem}
+
+# For Windows CLI tools, override the default *nix paths with Windows-native paths.
+# Git Bash can still read these paths, and it prevents peer.exe from mangling /c/... into config-prefixed paths.
+if [ -n "${TEST_NETWORK_HOME_WIN}" ]; then
+  export ORDERER_CA="$ORDERER_CA_WIN"
+  export PEER0_ORG1_CA="$PEER0_ORG1_CA_WIN"
+  export PEER0_ORG2_CA="$PEER0_ORG2_CA_WIN"
+  export PEER0_ORG3_CA="$PEER0_ORG3_CA_WIN"
+fi
+
 # Set environment variables for the peer org
 setGlobals() {
   local USING_ORG=""
-  if [ -z "$OVERRIDE_ORG" ]; then
+  if [ -z "${OVERRIDE_ORG:-}" ]; then
     USING_ORG=$1
   else
     USING_ORG="${OVERRIDE_ORG}"
@@ -34,24 +62,39 @@ setGlobals() {
   infoln "Using organization ${USING_ORG}"
   if [ $USING_ORG -eq 1 ]; then
     export CORE_PEER_LOCALMSPID=Org1MSP
-    export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG1_CA
-    export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp
+    if [ -n "${TEST_NETWORK_HOME_WIN}" ]; then
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG1_CA_WIN
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp
+    else
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG1_CA
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp
+    fi
     export CORE_PEER_ADDRESS=localhost:7051
   elif [ $USING_ORG -eq 2 ]; then
     export CORE_PEER_LOCALMSPID=Org2MSP
-    export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG2_CA
-    export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org2.example.com/users/Admin@org2.example.com/msp
+    if [ -n "${TEST_NETWORK_HOME_WIN}" ]; then
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG2_CA_WIN
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org2.example.com/users/Admin@org2.example.com/msp
+    else
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG2_CA
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org2.example.com/users/Admin@org2.example.com/msp
+    fi
     export CORE_PEER_ADDRESS=localhost:9051
   elif [ $USING_ORG -eq 3 ]; then
     export CORE_PEER_LOCALMSPID=Org3MSP
-    export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG3_CA
-    export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org3.example.com/users/Admin@org3.example.com/msp
+    if [ -n "${TEST_NETWORK_HOME_WIN}" ]; then
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG3_CA_WIN
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME_WIN}/organizations/peerOrganizations/org3.example.com/users/Admin@org3.example.com/msp
+    else
+      export CORE_PEER_TLS_ROOTCERT_FILE=$PEER0_ORG3_CA
+      export CORE_PEER_MSPCONFIGPATH=${TEST_NETWORK_HOME}/organizations/peerOrganizations/org3.example.com/users/Admin@org3.example.com/msp
+    fi
     export CORE_PEER_ADDRESS=localhost:11051
   else
     errorln "ORG Unknown"
   fi
 
-  if [ "$VERBOSE" = "true" ]; then
+  if [ "${VERBOSE:-false}" = "true" ]; then
     env | grep CORE
   fi
 }
@@ -83,7 +126,13 @@ parsePeerConnectionParameters() {
 }
 
 verifyResult() {
-  if [ $1 -ne 0 ]; then
+  local rc="${1:-1}"
+  # On some shells/platforms rc may carry stray whitespace; normalize and validate.
+  rc="$(echo "$rc" | tr -d '\r\n\t ' )"
+  if ! [[ "$rc" =~ ^[0-9]+$ ]]; then
+    fatalln "$2"
+  fi
+  if [ "$rc" -ne 0 ]; then
     fatalln "$2"
   fi
 }

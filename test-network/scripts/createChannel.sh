@@ -66,13 +66,30 @@ createChannel() {
 		COUNTER=$(expr $COUNTER + 1)
 	done
 	cat log.txt
+	# Idempotency: if the orderer already has the channel, treat as success.
+	if grep -qi "channel already exists" log.txt; then
+	  res=0
+	fi
 	verifyResult $res "Channel creation failed"
 }
 
 # joinChannel ORG
 joinChannel() {
   ORG=$1
-  FABRIC_CFG_PATH=$PWD/../config/
+  # Windows Git Bash: peer.exe needs a Windows-native FABRIC_CFG_PATH to read core.yaml.
+  case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+    mingw*|msys*)
+      CFG_WIN="$(cd "${PWD}/../config" && pwd -W 2>/dev/null || true)"
+      if [ -n "${CFG_WIN}" ]; then
+        FABRIC_CFG_PATH="${CFG_WIN//\\//}/"
+      else
+        FABRIC_CFG_PATH="${PWD}/../config/"
+      fi
+      ;;
+    *)
+      FABRIC_CFG_PATH=$PWD/../config/
+      ;;
+  esac
   setGlobals $ORG
 	local rc=1
 	local COUNTER=1
@@ -87,12 +104,16 @@ joinChannel() {
 		COUNTER=$(expr $COUNTER + 1)
 	done
 	cat log.txt
+  # Idempotency: if the peer already joined/has the ledger, treat as success.
+  if grep -qiE "ledger \\[${CHANNEL_NAME}\\] already exists|already exists" log.txt; then
+    res=0
+  fi
 	verifyResult $res "After $MAX_RETRY attempts, peer0.org${ORG} has failed to join channel '$CHANNEL_NAME' "
 }
 
 setAnchorPeer() {
   ORG=$1
-  . scripts/setAnchorPeer.sh $ORG $CHANNEL_NAME 
+  . scripts/setAnchorPeer.sh $ORG "${CHANNEL_NAME}"
 }
 
 ## Create channel genesis block
@@ -100,9 +121,35 @@ FABRIC_CFG_PATH=$PWD/../config/
 BLOCKFILE="./channel-artifacts/${CHANNEL_NAME}.block"
 
 infoln "Generating channel genesis block '${CHANNEL_NAME}.block'"
-FABRIC_CFG_PATH=${PWD}/configtx
+# On Windows Git Bash, Fabric's Windows binaries (configtxgen.exe) cannot read config from /c/... paths.
+# Convert to a Windows-native path (C:/.../configtx).
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    CFG_WIN="$(cd "${PWD}/configtx" && pwd -W 2>/dev/null || true)"
+    if [ -n "${CFG_WIN}" ]; then
+      FABRIC_CFG_PATH="${CFG_WIN//\\//}"
+    else
+      FABRIC_CFG_PATH="${PWD}/configtx"
+    fi
+    ;;
+  *)
+    FABRIC_CFG_PATH=${PWD}/configtx
+    ;;
+esac
 if [ $BFT -eq 1 ]; then
-  FABRIC_CFG_PATH=${PWD}/bft-config
+  case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+    mingw*|msys*)
+      CFG_WIN="$(cd "${PWD}/bft-config" && pwd -W 2>/dev/null || true)"
+      if [ -n "${CFG_WIN}" ]; then
+        FABRIC_CFG_PATH="${CFG_WIN//\\//}"
+      else
+        FABRIC_CFG_PATH="${PWD}/bft-config"
+      fi
+      ;;
+    *)
+      FABRIC_CFG_PATH=${PWD}/bft-config
+      ;;
+  esac
 fi
 createChannelGenesisBlock $BFT
 

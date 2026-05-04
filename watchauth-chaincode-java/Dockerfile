@@ -16,9 +16,10 @@ RUN chmod +x gradlew && ./gradlew shadowJar -x test --no-daemon
 FROM eclipse-temurin:17-jre
 ARG CC_SERVER_PORT=9999
 
-ENV TINI_VERSION=v0.19.0
-ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
-RUN chmod +x /tini
+# Install tini via apt so architecture matches the image (ADD from GitHub is often amd64-only → Rosetta errors on arm64 Macs)
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -r javauser && useradd -r -g javauser javauser
 
@@ -30,4 +31,4 @@ ENV PORT=$CC_SERVER_PORT
 EXPOSE $CC_SERVER_PORT
 
 USER javauser
-ENTRYPOINT [ "/tini", "--", "/docker-entrypoint.sh" ]
+ENTRYPOINT [ "/usr/bin/tini", "--", "/docker-entrypoint.sh" ]

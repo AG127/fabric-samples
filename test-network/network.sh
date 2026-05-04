@@ -19,8 +19,34 @@
 
 ROOTDIR=$(cd "$(dirname "$0")" && pwd)
 export PATH=${ROOTDIR}/../bin:${PWD}/../bin:$PATH
-export FABRIC_CFG_PATH=${PWD}/configtx
 export VERBOSE=false
+
+# Windows Git Bash note:
+# MSYS path conversion can break docker compose volume paths (e.g. mapping /var -> C:\Program Files\Git\var),
+# causing "Access is denied" and container startup failures. Disable conversion for docker invocations.
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    export MSYS_NO_PATHCONV=1
+    export MSYS2_ARG_CONV_EXCL="*"
+    # Windows Fabric binaries (e.g. configtxgen.exe) are Go programs and accept Windows paths.
+    # Use a Windows path with forward slashes (C:/...) which is reliable from Git Bash.
+    CFG_WIN="$(cd "${ROOTDIR}/configtx" && pwd -W 2>/dev/null || true)"
+    if [ -n "${CFG_WIN}" ]; then
+      export FABRIC_CFG_PATH="${CFG_WIN//\\//}"
+    else
+      # cygpath returns e.g. C:\Users\...\configtx; convert to forward slashes.
+      CFG_CYG="$(cygpath -w "${ROOTDIR}/configtx" 2>/dev/null || true)"
+      export FABRIC_CFG_PATH="${CFG_CYG//\\//}"
+    fi
+    if [ -z "${FABRIC_CFG_PATH}" ]; then
+      # Final fallback (better than empty)
+      export FABRIC_CFG_PATH="${ROOTDIR}/configtx"
+    fi
+    ;;
+  *)
+    export FABRIC_CFG_PATH=${ROOTDIR}/configtx
+    ;;
+esac
 
 # push to the required directory & set a trap to go back if needed
 pushd ${ROOTDIR} > /dev/null

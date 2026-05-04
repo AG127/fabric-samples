@@ -13,7 +13,7 @@ CC_NAME=${2}
 CC_SRC_PATH=${3}
 CCAAS_DOCKER_RUN=${4:-"true"}
 CC_VERSION=${5:-"1.0"}
-CC_SEQUENCE=${6:-"1"}
+CC_SEQUENCE=${6:-"auto"}
 CC_INIT_FCN=${7:-"NA"}
 CC_END_POLICY=${8:-"NA"}
 CC_COLL_CONFIG=${9:-"NA"}
@@ -45,15 +45,28 @@ println "- DELAY: ${C_GREEN}${DELAY}${C_RESET}"
 println "- MAX_RETRY: ${C_GREEN}${MAX_RETRY}${C_RESET}"
 println "- VERBOSE: ${C_GREEN}${VERBOSE}${C_RESET}"
 
-FABRIC_CFG_PATH=$PWD/../config/
+# Windows Git Bash: peer.exe needs a Windows-native FABRIC_CFG_PATH to read core.yaml.
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    CFG_WIN="$(cd "${PWD}/../config" && pwd -W 2>/dev/null || true)"
+    if [ -n "${CFG_WIN}" ]; then
+      FABRIC_CFG_PATH="${CFG_WIN//\\//}/"
+    else
+      FABRIC_CFG_PATH=$PWD/../config/
+    fi
+    ;;
+  *)
+    FABRIC_CFG_PATH=$PWD/../config/
+    ;;
+esac
 
 #User has not provided a name
 if [ -z "$CC_NAME" ] || [ "$CC_NAME" = "NA" ]; then
-  fatalln "No chaincode name was provided. Valid call example: ./network.sh deployCCAS -ccn basic -ccp ../asset-transfer-basic/chaincode-go "
+  fatalln "No chaincode name was provided. Valid call example: ./network.sh deployCCAAS -ccn watchauth -ccp ../watchauth-chaincode-java"
 
 # User has not provided a path
 elif [ -z "$CC_SRC_PATH" ] || [ "$CC_SRC_PATH" = "NA" ]; then
-  fatalln "No chaincode path was provided. Valid call example: ./network.sh deployCCAS -ccn basic -ccp ../asset-transfer-basic/chaincode-go "
+  fatalln "No chaincode path was provided. Valid call example: ./network.sh deployCCAAS -ccn watchauth -ccp ../watchauth-chaincode-java"
 
 ## Make sure that the path to the chaincode exists
 elif [ ! -d "$CC_SRC_PATH" ]; then
@@ -80,7 +93,9 @@ fi
 
 packageChaincode() {
 
-  address="{{.peername}}_${CC_NAME}_ccaas:${CCAAS_SERVER_PORT}"
+  # Single package / one connection endpoint: peers on fabric_test resolve this hostname (matches docker run --name peer0org1_${CC_NAME}_ccaas).
+  # Both orgs' peers dial this service for endorsement; a second per-org container is optional/redundant unless you use per-org packages.
+  address="peer0org1_${CC_NAME}_ccaas:${CCAAS_SERVER_PORT}"
   prefix=$(basename "$0")
   tempdir=$(mktemp -d -t "$prefix.XXXXXXXX") || error_exit "Error creating temporary directory"
   label=${CC_NAME}_${CC_VERSION}
@@ -103,8 +118,10 @@ cat << METADATA-EOF > "$tempdir/pkg/metadata.json"
 }
 METADATA-EOF
 
-    tar -C "$tempdir/src" -czf "$tempdir/pkg/code.tar.gz" .
-    tar -C "$tempdir/pkg" -czf "$CC_NAME.tar.gz" metadata.json code.tar.gz
+    # macOS: avoid AppleDouble ._ files in the tarball (peer warns: unexpected file '._metadata.json')
+    export COPYFILE_DISABLE=1
+    tar -C "$tempdir/src" -czf "$tempdir/pkg/code.tar.gz" --exclude='._*' --exclude='.DS_Store' .
+    tar -C "$tempdir/pkg" -czf "$CC_NAME.tar.gz" --exclude='._*' --exclude='.DS_Store' metadata.json code.tar.gz
     rm -Rf "$tempdir"
 
     PACKAGE_ID=$(peer lifecycle chaincode calculatepackageid ${CC_NAME}.tar.gz)
@@ -135,19 +152,31 @@ startDockerContainer() {
   # start the docker container
   if [ "$CCAAS_DOCKER_RUN" = "true" ]; then
     infoln "Starting the Chaincode-as-a-Service docker container..."
+    # Re-deploy / re-run: remove stale containers or docker run fails with "name is already in use".
+    ${CONTAINER_CLI} rm -f "peer0org1_${CC_NAME}_ccaas" "peer0org2_${CC_NAME}_ccaas" 2>/dev/null || true
+    # Peer dials the chaincode gRPC server (see packageChaincode connection.json tls_required:false).
+    # Requires fabric-chaincode-shim 2.4+ so ContractRouter runs NettyChaincodeServer (CHAINCODE_SERVER_ADDRESS);
+    # shim 2.2.x only supports client mode (connectToPeer) and will exit with "Unable to start routing".
     set -x
-    ${CONTAINER_CLI} run --rm -d --name peer0org1_${CC_NAME}_ccaas  \
+    res_org1=0
+    ${CONTAINER_CLI} run -d --name peer0org1_${CC_NAME}_ccaas  \
                   --network fabric_test \
                   -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
                   -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest
+                  -e CORE_PEER_ADDRESS=peer0.org1.example.com:7051 \
+                  -e CORE_PEER_TLS_ENABLED=false \
+                    ${CC_NAME}_ccaas_image:latest || res_org1=$?
 
-    ${CONTAINER_CLI} run  --rm -d --name peer0org2_${CC_NAME}_ccaas \
+    res_org2=0
+    ${CONTAINER_CLI} run -d --name peer0org2_${CC_NAME}_ccaas \
                   --network fabric_test \
                   -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
                   -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest
-    res=$?
+                  -e CORE_PEER_ADDRESS=peer0.org2.example.com:9051 \
+                  -e CORE_PEER_TLS_ENABLED=false \
+                    ${CC_NAME}_ccaas_image:latest || res_org2=$?
+
+    res=$(( res_org1 || res_org2 ))
     { set +x; } 2>/dev/null
     cat log.txt
     verifyResult $res "Failed to start the container container '${CC_NAME}_ccaas_image:latest' "
@@ -159,11 +188,13 @@ startDockerContainer() {
                   --network fabric_test \
                   -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
                   -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
+                  -e CORE_PEER_ADDRESS=peer0.org1.example.com:7052 \
                     ${CC_NAME}_ccaas_image:latest"
     infoln "    ${CONTAINER_CLI} run --rm -d --name peer0org2_${CC_NAME}_ccaas  \
                   --network fabric_test \
                   -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
                   -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
+                  -e CORE_PEER_ADDRESS=peer0.org2.example.com:9052 \
                     ${CC_NAME}_ccaas_image:latest"
 
   fi

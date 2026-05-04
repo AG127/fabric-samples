@@ -14,7 +14,20 @@ println "- CC_SRC_PATH: ${C_GREEN}${CC_SRC_PATH}${C_RESET}"
 println "- CC_SRC_LANGUAGE: ${C_GREEN}${CC_SRC_LANGUAGE}${C_RESET}"
 println "- CC_VERSION: ${C_GREEN}${CC_VERSION}${C_RESET}"
 
-FABRIC_CFG_PATH=$PWD/../config/
+# Windows Git Bash: peer.exe needs a Windows-native FABRIC_CFG_PATH to read core.yaml.
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    CFG_WIN="$(cd "${PWD}/../config" && pwd -W 2>/dev/null || true)"
+    if [ -n "${CFG_WIN}" ]; then
+      FABRIC_CFG_PATH="${CFG_WIN//\\//}/"
+    else
+      FABRIC_CFG_PATH=$PWD/../config/
+    fi
+    ;;
+  *)
+    FABRIC_CFG_PATH=$PWD/../config/
+    ;;
+esac
 
 #User has not provided a name
 if [ -z "$CC_NAME" ] || [ "$CC_NAME" = "NA" ]; then

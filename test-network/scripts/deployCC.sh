@@ -7,7 +7,7 @@ CC_NAME=${2}
 CC_SRC_PATH=${3}
 CC_SRC_LANGUAGE=${4}
 CC_VERSION=${5:-"1.0"}
-CC_SEQUENCE=${6:-"1"}
+CC_SEQUENCE=${6:-"auto"}
 CC_INIT_FCN=${7:-"NA"}
 CC_END_POLICY=${8:-"NA"}
 CC_COLL_CONFIG=${9:-"NA"}
@@ -47,22 +47,37 @@ else
   CC_COLL_CONFIG="--collections-config $CC_COLL_CONFIG"
 fi
 
-FABRIC_CFG_PATH=$PWD/../config/
+# Windows Git Bash: peer.exe needs a Windows-native FABRIC_CFG_PATH to read core.yaml.
+case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
+  mingw*|msys*)
+    CFG_WIN="$(cd "${PWD}/../config" && pwd -W 2>/dev/null || true)"
+    if [ -n "${CFG_WIN}" ]; then
+      FABRIC_CFG_PATH="${CFG_WIN//\\//}/"
+    else
+      FABRIC_CFG_PATH=$PWD/../config/
+    fi
+    ;;
+  *)
+    FABRIC_CFG_PATH=$PWD/../config/
+    ;;
+esac
 
 # import utils
 . scripts/envVar.sh
 . scripts/ccutils.sh
 
 function checkPrereqs() {
-  jq --version > /dev/null 2>&1
-
-  if [[ $? -ne 0 ]]; then
-    errorln "jq command not found..."
-    errorln
-    errorln "Follow the instructions in the Fabric docs to install the prereqs"
-    errorln "https://hyperledger-fabric.readthedocs.io/en/latest/prereqs.html"
-    exit 1
+  # ccutils.sh parses peer JSON with Python on Windows; jq is optional.
+  if jq --version > /dev/null 2>&1; then
+    return 0
   fi
+  if python_exec -c "import json" 2>/dev/null; then
+    return 0
+  fi
+  errorln "Neither jq nor Python 3 was found on PATH."
+  errorln "Install jq (https://jqlang.org/) or Python 3 so chaincode deploy can parse peer JSON."
+  errorln "Fabric prereqs: https://hyperledger-fabric.readthedocs.io/en/latest/prereqs.html"
+  exit 1
 }
 
 #check for prerequisites

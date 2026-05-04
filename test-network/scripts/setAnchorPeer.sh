@@ -15,7 +15,7 @@ TEST_NETWORK_HOME=${TEST_NETWORK_HOME:-${PWD}}
 . ${TEST_NETWORK_HOME}/scripts/configUpdate.sh
 
 
-# NOTE: This requires jq and configtxlator for execution.
+# NOTE: Requires configtxlator; JSON editing is done via python for Windows-friendly setups.
 createAnchorPeerUpdate() {
   infoln "Fetching channel config for channel $CHANNEL_NAME"
   fetchChannelConfig $ORG $CHANNEL_NAME ${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}config.json
@@ -36,11 +36,25 @@ createAnchorPeerUpdate() {
   fi
 
   set -x
-  # Modify the configuration to append the anchor peer 
-  jq '.channel_group.groups.Application.groups.'${CORE_PEER_LOCALMSPID}'.values += {"AnchorPeers":{"mod_policy": "Admins","value":{"anchor_peers": [{"host": "'$HOST'","port": '$PORT'}]},"version": "0"}}' ${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}config.json > ${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}modified_config.json
+  # Modify the configuration to append the anchor peer
+  python_exec - "$(to_win_path "${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}config.json")" "${CORE_PEER_LOCALMSPID}" "$HOST" "$PORT" "$(to_win_path "${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}modified_config.json")" <<'PY'
+import json, sys
+inp, msp, host, port, outp = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+with open(inp, 'r', encoding='utf-8') as f:
+    data = json.load(f)
+values = data.setdefault("channel_group", {}).setdefault("groups", {}).setdefault("Application", {}).setdefault("groups", {}).setdefault(msp, {}).setdefault("values", {})
+values["AnchorPeers"] = {
+    "mod_policy": "Admins",
+    "value": {"anchor_peers": [{"host": host, "port": port}]},
+    "version": "0",
+}
+with open(outp, 'w', encoding='utf-8') as f:
+    json.dump(data, f, indent=2, sort_keys=True)
+    f.write("\n")
+PY
   res=$?
   { set +x; } 2>/dev/null
-  verifyResult $res "Channel configuration update for anchor peer failed, make sure you have jq installed"
+  verifyResult $res "Channel configuration update for anchor peer failed"
   
 
   # Compute a config update, based on the differences between 
@@ -50,7 +64,8 @@ createAnchorPeerUpdate() {
 }
 
 updateAnchorPeer() {
-  peer channel update -o localhost:7050 --ordererTLSHostnameOverride orderer.example.com -c $CHANNEL_NAME -f ${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}anchors.tx --tls --cafile "$ORDERER_CA" >&log.txt
+  # Windows Git Bash: peer.exe expects Windows-native file paths.
+  peer channel update -o localhost:7050 --ordererTLSHostnameOverride orderer.example.com -c $CHANNEL_NAME -f "$(to_win_path ${TEST_NETWORK_HOME}/channel-artifacts/${CORE_PEER_LOCALMSPID}anchors.tx)" --tls --cafile "$ORDERER_CA" >&log.txt
   res=$?
   cat log.txt
   verifyResult $res "Anchor peer update failed"
@@ -59,6 +74,11 @@ updateAnchorPeer() {
 
 ORG=$1
 CHANNEL_NAME=$2
+if [ -z "${CHANNEL_NAME:-}" ]; then
+  # Defensive default: some Windows shells can drop/munge args when sourcing scripts.
+  CHANNEL_NAME="mychannel"
+  warnln "CHANNEL_NAME was empty; defaulting to '${CHANNEL_NAME}' for anchor peer update"
+fi
 
 setGlobals $ORG
 

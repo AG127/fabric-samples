@@ -108,6 +108,8 @@ function printHelp() {
     println "   \033[0;32mdeployCC\033[0m -ccn -ccv -ccs -ccp -cci -r -d -verbose"
     println
     println " Examples:"
+    println "   ./deploy-chaincode-ccaas.sh   # WatchAuth defaults (from test-network/)"
+    println "   network.sh deployCCAAS  -ccn watchauth -ccp ../watchauth-chaincode-java"
     println "   network.sh deployCCAAS  -ccn basicj -ccp ../asset-transfer-basic/chaincode-java"
     println "   network.sh deployCCAAS  -ccn basict -ccp ../asset-transfer-basic/chaincode-typescript -ccaasdocker false"
   elif [ "$USAGE" == "cc" ] ; then

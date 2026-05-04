@@ -1,11 +1,72 @@
 #!/usr/bin/env bash
 
+# Minimal Python runner for Windows Git Bash environments (jq replacement).
+python_exec() {
+  local exe=""
+  local -a extra=()
+
+  if command -v python3 >/dev/null 2>&1; then
+    exe="$(command -v python3)"
+  elif command -v python >/dev/null 2>&1; then
+    exe="$(command -v python)"
+  elif command -v py >/dev/null 2>&1; then
+    exe="$(command -v py)"
+    extra=(-3)
+  else
+    local user="${USERNAME:-${USER:-}}"
+    local -a candidates=(
+      "/c/Users/${user}/AppData/Local/Programs/Python/Launcher/py.exe"
+      "/c/Users/${user}/AppData/Local/Programs/Python/Python313/python.exe"
+      "/c/Users/${user}/AppData/Local/Programs/Python/Python313/python3.exe"
+    )
+    local c
+    for c in "${candidates[@]}"; do
+      if [ -x "$c" ]; then
+        exe="$c"
+        case "$c" in
+          */py.exe) extra=(-3) ;;
+        esac
+        break
+      fi
+    done
+  fi
+
+  if [ -z "$exe" ]; then
+    echo "python not found (needed to parse JSON output). Install Python or add it to PATH." >&2
+    return 127
+  fi
+
+  "$exe" "${extra[@]}" "$@"
+}
+
+# Reads JSON from stdin and prints each installed package_id line.
+print_installed_package_ids() {
+  python_exec - <<'PY'
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for cc in (data.get("installed_chaincodes") or []):
+    pid = cc.get("package_id")
+    if isinstance(pid, str) and pid:
+        print(pid)
+PY
+}
+
+# Reads JSON from stdin; exits 0 if PACKAGE_ID is installed, else 1.
+has_installed_package_id() {
+  # IMPORTANT: this function is used in a pipe; it must read the JSON from stdin.
+  python_exec -c "import json,sys; pkg=sys.argv[1]; data=json.load(sys.stdin); installed=data.get('installed_chaincodes') or []; sys.exit(0 if any((cc.get('package_id')==pkg) for cc in installed) else 1)" "$PACKAGE_ID"
+}
+
 # installChaincode PEER ORG
 function installChaincode() {
   ORG=$1
   setGlobals $ORG
+  res=0
   set -x
-  peer lifecycle chaincode queryinstalled --output json | jq -r 'try (.installed_chaincodes[].package_id)' | grep ^${PACKAGE_ID}$ >&log.txt
+  peer lifecycle chaincode queryinstalled --output json | has_installed_package_id >&log.txt
   if test $? -ne 0; then
     peer lifecycle chaincode install ${CC_NAME}.tar.gz >&log.txt
     res=$?
@@ -20,8 +81,9 @@ function installChaincode() {
 function queryInstalled() {
   ORG=$1
   setGlobals $ORG
+  res=0
   set -x
-  peer lifecycle chaincode queryinstalled --output json | jq -r 'try (.installed_chaincodes[].package_id)' | grep ^${PACKAGE_ID}$ >&log.txt
+  peer lifecycle chaincode queryinstalled --output json | has_installed_package_id >&log.txt
   res=$?
   { set +x; } 2>/dev/null
   cat log.txt
@@ -181,8 +243,11 @@ function resolveSequence() {
     return 0
   fi
 
+  setGlobals 1
+
   local rc=1
   local COUNTER=1
+  COMMITTED_CC_SEQUENCE=""
   # first, find the sequence number of the committed chaincode
   # we either get a successful response, or reach MAX RETRY
   while [ $rc -ne 0 -a $COUNTER -lt $MAX_RETRY ]; do
@@ -195,13 +260,15 @@ function resolveSequence() {
   done
 
   # if there are no committed versions, then set the sequence to 1
-  if [ -z $COMMITTED_CC_SEQUENCE ]; then
+  if [ -z "${COMMITTED_CC_SEQUENCE}" ]; then
     CC_SEQUENCE=1
+    infoln "Resolved chaincode sequence: ${CC_SEQUENCE} (no committed definition for ${CC_NAME})"
     return 0
   fi
 
   rc=1
   COUNTER=1
+  APPROVED_CC_SEQUENCE=""
   # next, find the sequence number of the approved chaincode
   # we either get a successful response, or reach MAX RETRY
   while [ $rc -ne 0 -a $COUNTER -lt $MAX_RETRY ]; do
@@ -214,12 +281,16 @@ function resolveSequence() {
   done
 
   # if the committed sequence and the approved sequence match, then increment the sequence
-  # otherwise, use the approved sequence
-  if [ $COMMITTED_CC_SEQUENCE == $APPROVED_CC_SEQUENCE ]; then
-    CC_SEQUENCE=$((COMMITTED_CC_SEQUENCE+1))
+  # otherwise, use the approved sequence (e.g. pending approval); if approved is empty, bump committed
+  if [ -z "${APPROVED_CC_SEQUENCE}" ]; then
+    CC_SEQUENCE=$((COMMITTED_CC_SEQUENCE + 1))
+  elif [ "$COMMITTED_CC_SEQUENCE" = "$APPROVED_CC_SEQUENCE" ]; then
+    CC_SEQUENCE=$((COMMITTED_CC_SEQUENCE + 1))
   else
     CC_SEQUENCE=$APPROVED_CC_SEQUENCE
   fi
+
+  infoln "Resolved chaincode sequence: ${CC_SEQUENCE} (committed=${COMMITTED_CC_SEQUENCE}, approved=${APPROVED_CC_SEQUENCE:-none})"
 
 }
 
